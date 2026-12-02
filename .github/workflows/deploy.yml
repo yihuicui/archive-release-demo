@@ -1,0 +1,115 @@
+name: 台账发布
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('台账发布 · {0}', inputs.release) || github.event.head_commit.message || '验证台账排序' }}
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['README.md']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 要发布的版本（v1 按章节，v2 最新归档优先，也可填完整提交号）
+        required: true
+        type: string
+        default: v1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: archive-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  request:
+    name: 选定发布版本
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 从站点的发布分支启动部署
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ github.event.before }}
+          SELECTED: ${{ inputs.release }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="${SELECTED:-$GITHUB_SHA}"
+          if [[ "$GITHUB_EVENT_NAME" == push && -f release-version.txt ]]; then
+            if git cat-file -e "${PREVIOUS}^{commit}" 2>/dev/null && ! git diff --quiet "$PREVIOUS" "$GITHUB_SHA" -- release-version.txt; then
+              target="$(cat release-version.txt)"
+            fi
+          fi
+          [[ "$target" == v1 || "$target" == v2 || "$target" =~ ^[0-9a-f]{40}$ ]]
+          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref gh-pages -f release="$target"
+          printf '已选择 `%s`，构建及线上校验将在发布分支执行。\n' "$target" >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    name: 验证台账排序
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/gh-pages')
+    runs-on: ubuntu-latest
+    outputs:
+      page_sha: ${{ steps.build.outputs.page_sha }}
+      revision: ${{ steps.build.outputs.revision }}
+    steps:
+      - name: 核对版本
+        env:
+          RELEASE: ${{ inputs.release || github.sha }}
+        shell: bash
+        run: '[[ "$RELEASE" == v1 || "$RELEASE" == v2 || "$RELEASE" =~ ^[0-9a-f]{40}$ ]]'
+      - name: 读取指定版本
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release || github.sha }}
+          persist-credentials: false
+      - name: 检查三份材料并构建页面
+        id: build
+        run: python3 release.py build
+      - name: 保存通过测试的网页
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    name: 发布演示站
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/gh-pages'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.page.outputs.page_url }}
+    outputs:
+      page_url: ${{ steps.page.outputs.page_url }}
+    steps:
+      - name: 部署已测试的版本
+        id: page
+        uses: actions/deploy-pages@v4
+
+  confirm:
+    name: 核对线上页面
+    needs: [test, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.test.outputs.revision }}
+          persist-credentials: false
+      - name: 对比线上网页与构建文件
+        env:
+          EXPECTED_SHA: ${{ needs.test.outputs.page_sha }}
+          PUBLISHED_URL: ${{ needs.deploy.outputs.page_url }}
+        run: python3 release.py verify

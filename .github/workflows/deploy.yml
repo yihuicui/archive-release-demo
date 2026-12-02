@@ -1,0 +1,79 @@
+name: 台账发布
+run-name: "台账发布 · ${{ inputs.release || '当前提交' }}"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 选择要发布的版本
+        type: choice
+        required: true
+        default: v2
+        options: [v1, v2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "archive-${{ github.event_name == 'pull_request' && github.ref || 'pages' }}"
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: 验证台账排序
+    runs-on: ubuntu-latest
+    outputs:
+      page_sha: ${{ steps.build.outputs.page_sha }}
+      revision: ${{ steps.build.outputs.revision }}
+    steps:
+      - name: 读取指定版本
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.release) || github.sha }}
+          persist-credentials: false
+      - name: 检查三份材料并构建页面
+        id: build
+        run: python3 release.py build
+      - name: 保存通过测试的网页
+        if: github.event_name != 'pull_request' && (github.event_name != 'push' || !github.event.created)
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    name: 发布演示站
+    needs: test
+    if: github.event_name != 'pull_request' && (github.event_name != 'push' || !github.event.created)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.page.outputs.page_url }}
+    outputs:
+      page_url: ${{ steps.page.outputs.page_url }}
+    steps:
+      - name: 部署已测试的版本
+        id: page
+        uses: actions/deploy-pages@v4
+
+  confirm:
+    name: 核对线上页面
+    needs: [test, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.test.outputs.revision }}
+          persist-credentials: false
+      - name: 核对网页内容
+        env:
+          EXPECTED_SHA: ${{ needs.test.outputs.page_sha }}
+          PUBLISHED_URL: ${{ needs.deploy.outputs.page_url }}
+        run: python3 release.py verify

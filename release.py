@@ -30,9 +30,10 @@ def ordered(records, policy):
         return sorted(records, key=lambda row: (-date.fromisoformat(row["archived"]).toordinal(), row["id"]))
     raise ValueError(f"无法识别的排序方式 {policy!r}")
 
-def make_site():
+def make_site(policy=None, output_dir=None):
     records = json.loads((ROOT / "records.json").read_text(encoding="utf-8"))
-    policy = (ROOT / "排序.txt").read_text(encoding="utf-8-sig").strip()
+    if policy is None:
+        policy = (ROOT / "排序.txt").read_text(encoding="utf-8-sig").strip()
     for mode, expected in EXPECTED.items():
         actual = [row["id"] for row in ordered(records, mode)]
         if actual != expected:
@@ -41,9 +42,13 @@ def make_site():
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if not re.fullmatch(r"[0-9a-f]{40,64}", revision):
         raise ValueError("缺少有效的 Git 版本")
+    by_archive_date = ordered(records, RECENT)
+    latest_id = by_archive_date[0]["id"] if by_archive_date else None
     tr = []
     for item in displayed:
         title = html.escape(item["title"])
+        if item["id"] == latest_id:
+            title += ' <span class="latest-badge">最新归档</span>'
         when = date.fromisoformat(item["archived"]).isoformat()
         tr.append(f'      <tr data-record="{html.escape(item["id"], quote=True)}"><td>第 {int(item["section"])} 章</td><td class="title">{title}</td><td><time datetime="{when}">{when}</time></td></tr>')
     page = Template((ROOT / "index.template.html").read_text(encoding="utf-8")).substitute(
@@ -52,8 +57,8 @@ def make_site():
         date_attr='aria-sort="descending"' if policy == RECENT else "",
         chapter_arrow=" ↑" if policy == CHAPTER else "", date_arrow=" ↓" if policy == RECENT else "",
     ).encode("utf-8")
-    out = ROOT / "site"
-    out.mkdir(exist_ok=True)
+    out = ROOT / "site" if output_dir is None else output_dir
+    out.mkdir(parents=True, exist_ok=True)
     (out / "index.html").write_bytes(page)
     digest = hashlib.sha256(page).hexdigest()
     message = f"{policy}，共 {len(displayed)} 份材料，第一份为《{displayed[0]['title']}》"

@@ -3,7 +3,7 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && format('台账发布 �
 
 on:
   push:
-    branches: [main]
+    branches: [main, ui/latest-badge]
     paths-ignore: ['README.md']
   pull_request:
     branches: [main]
@@ -55,7 +55,7 @@ jobs:
 
   test:
     name: 验证台账排序
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/gh-pages')
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/ui/latest-badge' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/gh-pages')
     runs-on: ubuntu-latest
     outputs:
       page_sha: ${{ steps.build.outputs.page_sha }}
@@ -74,6 +74,9 @@ jobs:
       - name: 检查三份材料并构建页面
         id: build
         run: python3 release.py build
+      - name: 核对两种排序下的最新归档标签
+        if: github.event_name != 'workflow_dispatch'
+        run: python3 check_latest_badge.py
       - name: 保存通过测试的网页
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-pages-artifact@v4

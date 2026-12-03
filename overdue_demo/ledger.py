@@ -14,6 +14,6 @@ def delete_overdue(records: dict[str, Record], number: str, today: date) -> None
     record = records[number]
     if record.due >= today:
         raise ValueError("未到期单据须保留")
-    if record.kind not in {"TMP"}:
+    if record.kind not in {"TMP", "REG"}:
         raise ValueError(f"未支持的单据类型 {record.kind}")
     del records[number]

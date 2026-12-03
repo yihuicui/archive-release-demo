@@ -42,7 +42,8 @@ def make_site(policy=None, output_dir=None):
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if not re.fullmatch(r"[0-9a-f]{40,64}", revision):
         raise ValueError("缺少有效的 Git 版本")
-    latest_id = displayed[0]["id"] if displayed else None
+    by_archive_date = ordered(records, RECENT)
+    latest_id = by_archive_date[0]["id"] if by_archive_date else None
     tr = []
     for item in displayed:
         title = html.escape(item["title"])

@@ -1,0 +1,26 @@
+name: 逾期单据检查
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'overdue_demo/**'
+      - '.github/workflows/overdue-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'overdue_demo/**'
+      - '.github/workflows/overdue-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: 检查逾期删除和未到期保护
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 在虚构台账上运行三项业务测试
+        run: python3 -m unittest discover -v -s overdue_demo
